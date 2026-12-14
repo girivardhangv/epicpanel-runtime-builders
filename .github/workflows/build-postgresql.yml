@@ -1,0 +1,182 @@
+name: Build Managed PostgreSQL Runtimes
+
+on:
+  workflow_dispatch:
+    inputs:
+      postgresql_version:
+        description: Official stable PostgreSQL version (x.y or x.y.z, e.g. 17.12)
+        required: true
+        default: '17.12'
+        type: string
+      source_sha256:
+        description: SHA-256 published for https://ftp.postgresql.org/pub/source/v<version>/postgresql-<version>.tar.bz2
+        required: true
+        default: '9cf136a703d8ee2f83465c43be4e9e8e7930c82b0bfba13be7e2537be769ac55'
+        type: string
+      skip_targets:
+        description: Optional comma-separated <target>-<arch> pairs to skip (e.g. already built elsewhere)
+        required: false
+        default: ''
+        type: string
+      publish_tag:
+        description: Optional staging pre-release tag on this repo to attach built artifacts (e.g. build-postgresql-17.12)
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-postgresql-${{ inputs.postgresql_version }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }} ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: ubuntu-22.04, image: ubuntu:22.04, arch: amd64, runner: ubuntu-24.04 }
+          - { target: ubuntu-22.04, image: ubuntu:22.04, arch: arm64, runner: ubuntu-24.04-arm }
+          - { target: ubuntu-24.04, image: ubuntu:24.04, arch: amd64, runner: ubuntu-24.04 }
+          - { target: ubuntu-24.04, image: ubuntu:24.04, arch: arm64, runner: ubuntu-24.04-arm }
+          - { target: debian-12, image: debian:12, arch: amd64, runner: ubuntu-24.04 }
+          - { target: debian-12, image: debian:12, arch: arm64, runner: ubuntu-24.04-arm }
+          - { target: debian-13, image: debian:trixie, arch: amd64, runner: ubuntu-24.04 }
+          - { target: debian-13, image: debian:trixie, arch: arm64, runner: ubuntu-24.04-arm }
+          - { target: amzn-2023, image: amazonlinux:2023, arch: amd64, runner: ubuntu-24.04 }
+          - { target: amzn-2023, image: amazonlinux:2023, arch: arm64, runner: ubuntu-24.04-arm }
+          - { target: rocky-9, image: rockylinux:9, arch: amd64, runner: ubuntu-24.04 }
+          - { target: rocky-9, image: rockylinux:9, arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Check target filter
+        id: check
+        env:
+          TARGET_KEY: ${{ matrix.target }}-${{ matrix.arch }}
+          SKIP_TARGETS: ${{ inputs.skip_targets }}
+        run: |
+          if [[ -n "${SKIP_TARGETS}" && ",${SKIP_TARGETS}," == *",${TARGET_KEY},"* ]]; then
+            echo "Skipping ${TARGET_KEY} per skip_targets"
+            echo "skip=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "skip=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        if: steps.check.outputs.skip != 'true'
+
+      - name: Build and smoke-test PostgreSQL natively in target distro container
+        if: steps.check.outputs.skip != 'true'
+        env:
+          POSTGRESQL_VERSION: ${{ inputs.postgresql_version }}
+          SOURCE_SHA256: ${{ inputs.source_sha256 }}
+          POSTGRESQL_SHA256: ${{ inputs.source_sha256 }}
+          TARGET_OS: ${{ matrix.target }}
+          TARGET_ARCH: ${{ matrix.arch }}
+          BUILD_IMAGE: ${{ matrix.image }}
+          SOURCE_DATE_EPOCH: '1765000000'
+        run: |
+          set -euo pipefail
+          [[ "${POSTGRESQL_VERSION}" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+          [[ "${SOURCE_SHA256}" =~ ^[A-Fa-f0-9]{64}$ ]]
+
+          work_host="$(mktemp -d "${RUNNER_TEMP}/postgresql-work.XXXXXX")"
+          mkdir -p "${work_host}/out"
+          echo "ARTIFACT_DIR=${work_host}/out" >> "${GITHUB_ENV}"
+          cp -a ci/postgresql-builder/. "${work_host}/"
+          archive="${work_host}/out/epicpanel-postgresql-${POSTGRESQL_VERSION}-${TARGET_OS}-${TARGET_ARCH}.tar.gz"
+
+          src_url="https://ftp.postgresql.org/pub/source/v${POSTGRESQL_VERSION}/postgresql-${POSTGRESQL_VERSION}.tar.bz2"
+          curl --fail --location --retry 5 --retry-all-errors \
+            "${src_url}" \
+            -o "${work_host}/postgresql-${POSTGRESQL_VERSION}.tar.bz2"
+          if curl --fail --location --silent --retry 3 "${src_url}.sha256" -o "${work_host}/upstream.sha256"; then
+            upstream_sha="$(awk '{print $1}' "${work_host}/upstream.sha256")"
+            [[ "${upstream_sha,,}" == "${SOURCE_SHA256,,}" ]] || {
+              echo "Upstream .sha256 (${upstream_sha}) does not match input source_sha256 (${SOURCE_SHA256})" >&2
+              exit 1
+            }
+          fi
+          printf '%s  %s\n' "${SOURCE_SHA256,,}" "${work_host}/postgresql-${POSTGRESQL_VERSION}.tar.bz2" | sha256sum --check --status
+
+          docker pull --platform "linux/${TARGET_ARCH}" "${BUILD_IMAGE}"
+          host_uid="$(id -u)"
+          host_gid="$(id -g)"
+          docker run --rm --platform "linux/${TARGET_ARCH}" \
+            -e POSTGRESQL_VERSION -e POSTGRESQL_SHA256 -e TARGET_OS -e TARGET_ARCH \
+            -e BUILD_IMAGE -e SOURCE_DATE_EPOCH \
+            -e HOST_UID="${host_uid}" -e HOST_GID="${host_gid}" \
+            -v "${work_host}:/work" \
+            "${BUILD_IMAGE}" sh -ec '
+              trap "chown -R ${HOST_UID}:${HOST_GID} /work/out 2>/dev/null || true" EXIT
+              bash /work/build.sh
+            '
+
+          stage="$(mktemp -d "${RUNNER_TEMP}/postgresql-stage.XXXXXX")"
+          trap 'rm -rf "${stage}"' EXIT
+          tar -xzf "${archive}" -C "${stage}"
+          docker run --rm --platform "linux/${TARGET_ARCH}" -e TARGET_OS -e POSTGRESQL_VERSION -v "${stage}:/rt:ro" "${BUILD_IMAGE}" sh -ec '
+            if [ "${TARGET_OS}" = "debian-12" ] && ! dpkg -s libssl3 >/dev/null 2>&1; then
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update -qq && apt-get install -y -qq --no-install-recommends libssl3 >/dev/null
+            fi
+            /rt/bin/postgres --version | grep -Fq "PostgreSQL) ${POSTGRESQL_VERSION}"
+            /rt/bin/psql --version | grep -Fq "${POSTGRESQL_VERSION}"
+            /rt/bin/pg_dump --version | grep -Fq "${POSTGRESQL_VERSION}"
+            /rt/bin/initdb --version | grep -Fq "${POSTGRESQL_VERSION}"
+            for b in postgres initdb psql pg_dump pg_restore pg_ctl; do
+              ! ldd "/rt/bin/${b}" | grep -q "not found"
+            done
+          '
+          docker rmi "${BUILD_IMAGE}" >/dev/null 2>&1 || true
+
+      - uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        if: steps.check.outputs.skip != 'true'
+        with:
+          name: postgresql-${{ inputs.postgresql_version }}-${{ matrix.target }}-${{ matrix.arch }}
+          path: ${{ env.ARTIFACT_DIR }}/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Clean per-job temporary build directory
+        if: always() && env.ARTIFACT_DIR != ''
+        run: rm -rf "${ARTIFACT_DIR%/*}"
+
+  stage-assets:
+    name: Stage built PostgreSQL artifacts on pre-release tag
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' && inputs.publish_tag != '' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          path: dist/artifacts
+          merge-multiple: true
+
+      - name: Verify checksums and attach to staging pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH_TAG: ${{ inputs.publish_tag }}
+          POSTGRESQL_VERSION: ${{ inputs.postgresql_version }}
+        run: |
+          set -euo pipefail
+          cd dist/artifacts
+          mapfile -t files < <(find . -maxdepth 1 -type f \( -name '*.tar.gz' -o -name '*.tar.gz.sha256' -o -name '*.build.json' \) -printf '%f\n' | sort)
+          [[ ${#files[@]} -gt 0 ]] || { echo "No built artifacts found to stage" >&2; exit 1; }
+          for sha in *.tar.gz.sha256; do
+            tar_name="$(basename "${sha}" .sha256)"
+            expected="$(awk '{print $1}' "${sha}")"
+            printf '%s  %s\n' "${expected}" "${tar_name}" | sha256sum --check --status
+          done
+          if ! gh release view "${PUBLISH_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release create "${PUBLISH_TAG}" --repo "${GITHUB_REPOSITORY}" \
+              --prerelease \
+              --title "Staging PostgreSQL ${POSTGRESQL_VERSION} runtime artifacts" \
+              --notes "Unsigned clean-room container artifacts awaiting Ed25519 verification & signing." \
+              "${files[@]}"
+          else
+            gh release upload "${PUBLISH_TAG}" --repo "${GITHUB_REPOSITORY}" --clobber "${files[@]}"
+          fi
