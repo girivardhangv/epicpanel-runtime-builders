@@ -130,7 +130,16 @@ jobs:
             /rt/bin/mariadb --version | grep -Fq "MariaDB"
             /rt/bin/mariadb-dump --version | grep -Fq "MariaDB"
             /rt/bin/mariadb-admin --version | grep -Fq "MariaDB"
-            /rt/bin/mariadbd --no-defaults --basedir=/rt --datadir=/tmp --user=root --validate-config
+            printf "%s\n" \
+              "[client]" "socket = /tmp/mariadb.sock" "" "[mariadbd]" \
+              "user = root" "basedir = /rt" "datadir = /tmp" "tmpdir = /tmp" \
+              "socket = /tmp/mariadb.sock" "pid-file = /tmp/mariadbd.pid" \
+              "bind-address = 127.0.0.1" "port = 3306" "log-error = /tmp/mariadb-error.log" \
+              "character-set-server = utf8mb4" "collation-server = utf8mb4_unicode_ci" \
+              "max_connections = 151" "skip-name-resolve = 1" "local_infile = 0" > /tmp/smoke-my.cnf
+            /rt/bin/mariadbd --no-defaults --basedir=/rt --help --verbose >/dev/null
+            /rt/bin/mariadbd --defaults-file=/tmp/smoke-my.cnf --basedir=/rt --help --verbose >/dev/null
+            rm -f /tmp/smoke-my.cnf
             for b in mariadbd mariadb mariadb-dump mariadb-admin my_print_defaults; do
               ! ldd "/rt/bin/${b}" | grep -q "not found"
             done
