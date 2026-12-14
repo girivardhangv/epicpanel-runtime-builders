@@ -21,6 +21,7 @@ unset TARGET_OS TARGET_ARCH
 
 work_dir="${WORK_DIR:-/work}"
 scratch_dir="$(mktemp -d /tmp/ep-pg-build.XXXXXX)"
+chmod 0755 "${scratch_dir}"
 trap 'rm -rf "${scratch_dir}"' EXIT
 source_tar="${work_dir}/postgresql-${POSTGRESQL_VERSION}.tar.bz2"
 build_dir="${scratch_dir}/postgresql-build"

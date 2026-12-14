@@ -21,6 +21,7 @@ unset TARGET_OS TARGET_ARCH
 
 work_dir="${WORK_DIR:-/work}"
 scratch_dir="$(mktemp -d /tmp/ep-mdb-build.XXXXXX)"
+chmod 0755 "${scratch_dir}"
 trap 'rm -rf "${scratch_dir}"' EXIT
 source_tar="${work_dir}/mariadb-${MARIADB_VERSION}.tar.gz"
 src_root="${scratch_dir}/mariadb-src"
