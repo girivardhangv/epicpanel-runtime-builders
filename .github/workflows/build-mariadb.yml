@@ -130,7 +130,7 @@ jobs:
             /rt/bin/mariadb --version | grep -Fq "MariaDB"
             /rt/bin/mariadb-dump --version | grep -Fq "MariaDB"
             /rt/bin/mariadb-admin --version | grep -Fq "MariaDB"
-            /rt/bin/mariadbd --no-defaults --basedir=/rt --validate-config
+            /rt/bin/mariadbd --no-defaults --basedir=/rt --datadir=/tmp --user=root --validate-config
             for b in mariadbd mariadb mariadb-dump mariadb-admin my_print_defaults; do
               ! ldd "/rt/bin/${b}" | grep -q "not found"
             done
