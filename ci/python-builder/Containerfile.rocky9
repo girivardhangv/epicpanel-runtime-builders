@@ -1,0 +1,22 @@
+FROM rockylinux:9
+
+ARG SOURCE_DATE_EPOCH=1765000000
+ENV SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} TZ=UTC LC_ALL=C.UTF-8 LANG=C.UTF-8
+
+# Build against Rocky 9's glibc 2.34 baseline. Build headers and compilers stay
+# confined to this builder image; non-glibc runtime libraries are bundled into
+# the produced Python archive with $ORIGIN-relative RPATHs.
+RUN dnf -y install dnf-plugins-core epel-release && \
+    dnf config-manager --set-enabled crb && \
+    dnf -y install \
+      gcc gcc-c++ make pkgconfig tar xz gzip bzip2 curl ca-certificates \
+      zstd binutils file patchelf python3 \
+      openssl-devel zlib-devel bzip2-devel xz-devel sqlite-devel \
+      libffi-devel readline-devel ncurses-devel gdbm-devel expat-devel \
+      libuuid-devel libzstd-devel && \
+    dnf clean all
+
+WORKDIR /build
+COPY build.sh /usr/local/bin/build-python
+RUN chmod 0755 /usr/local/bin/build-python
+ENTRYPOINT ["/usr/local/bin/build-python"]

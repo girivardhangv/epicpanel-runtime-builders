@@ -1,0 +1,220 @@
+name: Build Managed Python Runtimes
+
+on:
+  workflow_dispatch:
+    inputs:
+      python_version:
+        description: Exact CPython version from python.org (e.g. 3.14.11 or 3.13.18)
+        required: true
+        default: '3.14.11'
+        type: string
+      expected_source_sha256:
+        description: Optional expected SHA-256 of Python-<version>.tar.xz
+        required: false
+        default: ''
+        type: string
+      sigstore_identity:
+        description: Official Python release manager email for Sigstore verification (e.g. hugo@python.org, thomas@python.org)
+        required: false
+        default: ''
+        type: string
+      sigstore_issuer:
+        description: Official OIDC issuer for Sigstore verification (e.g. https://github.com/login/oauth or https://accounts.google.com)
+        required: false
+        default: ''
+        type: string
+      publish_tag:
+        description: Optional staging pre-release tag on this repo to attach built artifacts (e.g. build-python-3.14.11)
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-python-${{ inputs.python_version }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Python ${{ inputs.python_version }} (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x86_64-glibc234, arch: amd64, runner: ubuntu-24.04 }
+          - { target: linux-aarch64-glibc234, arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Fetch and cryptographically verify upstream CPython source
+        env:
+          PYTHON_VERSION: ${{ inputs.python_version }}
+          EXPECTED_SOURCE_SHA256: ${{ inputs.expected_source_sha256 }}
+          SIGSTORE_IDENTITY: ${{ inputs.sigstore_identity }}
+          SIGSTORE_ISSUER: ${{ inputs.sigstore_issuer }}
+        run: |
+          set -euo pipefail
+          [[ "${PYTHON_VERSION}" =~ ^3\.[0-9]+\.[0-9]+([a-zA-Z0-9.-]+)?$ ]]
+          src_dir="${RUNNER_TEMP}/py-src"
+          rm -rf "${src_dir}"
+          mkdir -p "${src_dir}"
+          archive="Python-${PYTHON_VERSION}.tar.xz"
+          base="https://www.python.org/ftp/python/${PYTHON_VERSION}"
+          curl -fL --retry 5 --retry-all-errors "${base}/${archive}" -o "${src_dir}/${archive}"
+          if [[ -n "${EXPECTED_SOURCE_SHA256:-}" ]]; then
+            printf '%s  %s\n' "${EXPECTED_SOURCE_SHA256,,}" "${src_dir}/${archive}" | sha256sum --check --status
+          fi
+          if [[ -n "${SIGSTORE_IDENTITY:-}" && -n "${SIGSTORE_ISSUER:-}" ]]; then
+            curl -fL --retry 5 --retry-all-errors "${base}/${archive}.sigstore" -o "${src_dir}/${archive}.sigstore"
+            python3 -m venv "${RUNNER_TEMP}/sigstore-venv"
+            "${RUNNER_TEMP}/sigstore-venv/bin/pip" install --quiet sigstore
+            "${RUNNER_TEMP}/sigstore-venv/bin/sigstore" verify identity \
+              --bundle "${src_dir}/${archive}.sigstore" \
+              --cert-identity "${SIGSTORE_IDENTITY}" \
+              --cert-oidc-issuer "${SIGSTORE_ISSUER}" \
+              "${src_dir}/${archive}"
+            rm -rf "${RUNNER_TEMP}/sigstore-venv"
+          fi
+          echo "PY_SRC_FILE=${src_dir}/${archive}" >> "${GITHUB_ENV}"
+
+      - name: Build self-contained Python runtime in Rocky Linux 9 container
+        env:
+          PYTHON_VERSION: ${{ inputs.python_version }}
+          EXPECTED_SOURCE_SHA256: ${{ inputs.expected_source_sha256 }}
+          TARGET: ${{ matrix.target }}
+          TARGET_ARCH: ${{ matrix.arch }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          SOURCE_DATE_EPOCH: '1765000000'
+        run: |
+          set -euo pipefail
+          out_dir="${RUNNER_TEMP}/dist-out"
+          rm -rf "${out_dir}"
+          mkdir -p "${out_dir}"
+          echo "ARTIFACT_DIR=${out_dir}" >> "${GITHUB_ENV}"
+
+          docker build --platform "linux/${TARGET_ARCH}" \
+            -t "epicpanel-python-builder:rocky9-${TARGET_ARCH}" \
+            -f ci/python-builder/Containerfile.rocky9 \
+            ci/python-builder
+
+          host_uid="$(id -u)"
+          host_gid="$(id -g)"
+          docker run --rm --platform "linux/${TARGET_ARCH}" \
+            -v "${out_dir}:/build/out" \
+            -v "${PY_SRC_FILE}:/build/prefetched.tar.xz:ro" \
+            -e PREFETCHED_SOURCE=/build/prefetched.tar.xz \
+            -e EXPECTED_SOURCE_SHA256 \
+            -e GITHUB_RUN_NUMBER \
+            -e SOURCE_DATE_EPOCH \
+            -e HOST_UID="${host_uid}" \
+            -e HOST_GID="${host_gid}" \
+            "epicpanel-python-builder:rocky9-${TARGET_ARCH}" \
+            sh -ec "trap 'chown -R ${host_uid}:${host_gid} /build/out 2>/dev/null || true' EXIT; /usr/local/bin/build-python \"${PYTHON_VERSION}\" \"${TARGET}\" /build/out"
+
+          ls -lh "${out_dir}"
+
+      - uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        with:
+          name: python-${{ inputs.python_version }}-${{ matrix.target }}
+          path: ${{ env.ARTIFACT_DIR }}/
+          if-no-files-found: error
+          retention-days: 7
+
+  smoke-test:
+    name: Smoke-test Python ${{ inputs.python_version }} (${{ matrix.target }}) on ${{ matrix.image }}
+    needs: [build]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x86_64-glibc234, arch: amd64, runner: ubuntu-24.04, image: ubuntu:22.04 }
+          - { target: linux-x86_64-glibc234, arch: amd64, runner: ubuntu-24.04, image: ubuntu:24.04 }
+          - { target: linux-x86_64-glibc234, arch: amd64, runner: ubuntu-24.04, image: debian:12 }
+          - { target: linux-x86_64-glibc234, arch: amd64, runner: ubuntu-24.04, image: debian:trixie }
+          - { target: linux-x86_64-glibc234, arch: amd64, runner: ubuntu-24.04, image: amazonlinux:2023 }
+          - { target: linux-x86_64-glibc234, arch: amd64, runner: ubuntu-24.04, image: rockylinux:9 }
+          - { target: linux-aarch64-glibc234, arch: arm64, runner: ubuntu-24.04-arm, image: ubuntu:22.04 }
+          - { target: linux-aarch64-glibc234, arch: arm64, runner: ubuntu-24.04-arm, image: ubuntu:24.04 }
+          - { target: linux-aarch64-glibc234, arch: arm64, runner: ubuntu-24.04-arm, image: debian:12 }
+          - { target: linux-aarch64-glibc234, arch: arm64, runner: ubuntu-24.04-arm, image: debian:trixie }
+          - { target: linux-aarch64-glibc234, arch: arm64, runner: ubuntu-24.04-arm, image: amazonlinux:2023 }
+          - { target: linux-aarch64-glibc234, arch: arm64, runner: ubuntu-24.04-arm, image: rockylinux:9 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: python-${{ inputs.python_version }}-${{ matrix.target }}
+          path: ${{ runner.temp }}/dist-out
+
+      - name: Verify relocated Python runtime, pip, venv, stdlib, and ldd
+        env:
+          PYTHON_VERSION: ${{ inputs.python_version }}
+          TARGET_ARCH: ${{ matrix.arch }}
+          IMAGE: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          archive="${RUNNER_TEMP}/dist-out/python-v${PYTHON_VERSION}-linux-${TARGET_ARCH}.tar.zst"
+          test -f "${archive}"
+          temp="$(mktemp -d)"
+          trap 'rm -rf "${temp}" "${RUNNER_TEMP}/dist-out"' EXIT
+          command -v zstd >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq zstd >/dev/null)
+          zstd -dc "${archive}" | tar -xf - -C "${temp}"
+          docker pull --platform "linux/${TARGET_ARCH}" "${IMAGE}"
+          docker run --rm --platform "linux/${TARGET_ARCH}" \
+            -e PYTHON_VERSION="${PYTHON_VERSION}" \
+            -v "${temp}:/rt:ro" \
+            "${IMAGE}" /bin/sh -ec '
+              /rt/bin/python3 --version | grep -Fx "Python ${PYTHON_VERSION}"
+              /rt/bin/pip3 --version
+              /rt/bin/python3 -m pip --version
+              /rt/bin/python3 -c "import ssl, sqlite3, ctypes, zlib, bz2, lzma, json, hashlib, xml.etree.ElementTree, uuid, readline; ctx = ssl.create_default_context(); print(\"stdlib OK, certs=\", ctx.cert_store_stats())"
+              /rt/bin/python3 -m venv /tmp/ep-venv
+              /tmp/ep-venv/bin/python --version | grep -Fx "Python ${PYTHON_VERSION}"
+              /tmp/ep-venv/bin/pip --version
+              ldd /rt/bin/python3 > /tmp/py-ldd
+              if grep -q "not found" /tmp/py-ldd; then
+                cat /tmp/py-ldd
+                exit 1
+              fi
+              rm -rf /tmp/ep-venv /tmp/py-ldd
+            '
+          docker rmi "${IMAGE}" >/dev/null 2>&1 || true
+
+  stage-assets:
+    name: Stage built Python artifacts on pre-release tag
+    needs: [build, smoke-test]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.smoke-test.result == 'success' && inputs.publish_tag != '' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          path: dist/artifacts
+          merge-multiple: true
+
+      - name: Verify checksums and attach to staging pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH_TAG: ${{ inputs.publish_tag }}
+          PYTHON_VERSION: ${{ inputs.python_version }}
+        run: |
+          set -euo pipefail
+          cd dist/artifacts
+          mapfile -t files < <(find . -maxdepth 1 -type f \( -name "python-v${PYTHON_VERSION}-*.tar.zst" -o -name "python-v${PYTHON_VERSION}-*.tar.zst.sha256" -o -name "python-${PYTHON_VERSION}-*.runtime.unsigned.json" \) -printf '%f\n' | sort)
+          [[ ${#files[@]} -eq 6 ]] || { echo "Expected 6 staged files (amd64+arm64), found ${#files[@]}: ${files[*]}" >&2; exit 1; }
+          for sha in *.tar.zst.sha256; do
+            tar_name="${sha%.sha256}"
+            expected="$(awk '{print $1}' "${sha}")"
+            printf '%s  %s\n' "${expected}" "${tar_name}" | sha256sum --check --status
+          done
+          if ! gh release view "${PUBLISH_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release create "${PUBLISH_TAG}" --repo "${GITHUB_REPOSITORY}" \
+              --prerelease \
+              --title "Staging Python ${PYTHON_VERSION} runtime artifacts" \
+              --notes "Unsigned clean-room Python ${PYTHON_VERSION} container artifacts (amd64 + arm64, smoke-tested across 6 distros) awaiting Ed25519 signing." \
+              "${files[@]}"
+          else
+            gh release upload "${PUBLISH_TAG}" --repo "${GITHUB_REPOSITORY}" --clobber "${files[@]}"
+          fi

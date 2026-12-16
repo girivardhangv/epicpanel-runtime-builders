@@ -1,0 +1,174 @@
+name: Build Managed Go Runtimes
+
+on:
+  workflow_dispatch:
+    inputs:
+      go_version:
+        description: Exact official Go version from go.dev (e.g. 1.27.5 or 1.26.12)
+        required: true
+        default: '1.27.5'
+        type: string
+      expected_source_sha256:
+        description: Optional expected SHA-256 of official go<version>.linux-<arch>.tar.gz
+        required: false
+        default: ''
+        type: string
+      publish_tag:
+        description: Optional staging pre-release tag on this repo to attach built artifacts (e.g. build-golang-1.27.5)
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-golang-${{ inputs.go_version }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Package Go ${{ inputs.go_version }} (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x86_64-glibc234, arch: amd64, runner: ubuntu-24.04 }
+          - { target: linux-aarch64-glibc234, arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Verify and repackage official Go archive
+        env:
+          GO_VERSION: ${{ inputs.go_version }}
+          EXPECTED_SOURCE_SHA256: ${{ inputs.expected_source_sha256 }}
+          TARGET: ${{ matrix.target }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          out_dir="${RUNNER_TEMP}/dist-out"
+          rm -rf "${out_dir}"
+          mkdir -p "${out_dir}"
+          echo "ARTIFACT_DIR=${out_dir}" >> "${GITHUB_ENV}"
+          command -v zstd >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq zstd >/dev/null)
+          bash ci/golang-builder/build.sh "${GO_VERSION}" "${TARGET}" "${out_dir}"
+          ls -lh "${out_dir}"
+
+      - uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        with:
+          name: golang-${{ inputs.go_version }}-${{ matrix.target }}
+          path: ${{ env.ARTIFACT_DIR }}/
+          if-no-files-found: error
+          retention-days: 7
+
+  smoke-test:
+    name: Smoke-test Go ${{ inputs.go_version }} (${{ matrix.target }}) on ${{ matrix.image }}
+    needs: [build]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x86_64-glibc234, arch: amd64, runner: ubuntu-24.04, image: ubuntu:22.04 }
+          - { target: linux-x86_64-glibc234, arch: amd64, runner: ubuntu-24.04, image: ubuntu:24.04 }
+          - { target: linux-x86_64-glibc234, arch: amd64, runner: ubuntu-24.04, image: debian:12 }
+          - { target: linux-x86_64-glibc234, arch: amd64, runner: ubuntu-24.04, image: debian:trixie }
+          - { target: linux-x86_64-glibc234, arch: amd64, runner: ubuntu-24.04, image: amazonlinux:2023 }
+          - { target: linux-x86_64-glibc234, arch: amd64, runner: ubuntu-24.04, image: rockylinux:9 }
+          - { target: linux-aarch64-glibc234, arch: arm64, runner: ubuntu-24.04-arm, image: ubuntu:22.04 }
+          - { target: linux-aarch64-glibc234, arch: arm64, runner: ubuntu-24.04-arm, image: ubuntu:24.04 }
+          - { target: linux-aarch64-glibc234, arch: arm64, runner: ubuntu-24.04-arm, image: debian:12 }
+          - { target: linux-aarch64-glibc234, arch: arm64, runner: ubuntu-24.04-arm, image: debian:trixie }
+          - { target: linux-aarch64-glibc234, arch: arm64, runner: ubuntu-24.04-arm, image: amazonlinux:2023 }
+          - { target: linux-aarch64-glibc234, arch: arm64, runner: ubuntu-24.04-arm, image: rockylinux:9 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: golang-${{ inputs.go_version }}-${{ matrix.target }}
+          path: ${{ runner.temp }}/dist-out
+
+      - name: Verify relocated Go toolchain compiles and runs a net/http binary
+        env:
+          GO_VERSION: ${{ inputs.go_version }}
+          TARGET_ARCH: ${{ matrix.arch }}
+          IMAGE: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          archive="${RUNNER_TEMP}/dist-out/golang-v${GO_VERSION}-linux-${TARGET_ARCH}.tar.zst"
+          test -f "${archive}"
+          temp="$(mktemp -d)"
+          trap 'rm -rf "${temp}" "${RUNNER_TEMP}/dist-out"' EXIT
+          command -v zstd >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq zstd >/dev/null)
+          zstd -dc "${archive}" | tar -xf - -C "${temp}"
+          docker pull --platform "linux/${TARGET_ARCH}" "${IMAGE}"
+          docker run --rm --platform "linux/${TARGET_ARCH}" \
+            -e GO_VERSION="${GO_VERSION}" \
+            -e TARGET_ARCH="${TARGET_ARCH}" \
+            -v "${temp}:/rt:ro" \
+            "${IMAGE}" /bin/sh -ec '
+              export GOROOT=/rt
+              export PATH="/rt/bin:${PATH}"
+              export GOCACHE=/tmp/gocache
+              export GOPATH=/tmp/gopath
+              export HOME=/tmp
+              /rt/bin/go version | grep -Fq "go version go${GO_VERSION} linux/${TARGET_ARCH}"
+              /rt/bin/gofmt -h >/dev/null 2>&1 || true
+              mkdir -p /tmp/hello
+              cat > /tmp/hello/go.mod <<EOF
+module example.com/hello
+go ${GO_VERSION%.*}
+EOF
+              cat > /tmp/hello/main.go <<EOF
+package main
+import (
+    "fmt"
+    "net/http"
+    "runtime"
+)
+func main() {
+    _ = http.MethodGet
+    fmt.Println(runtime.Version())
+}
+EOF
+              cd /tmp/hello
+              CGO_ENABLED=0 /rt/bin/go build -o /tmp/hello-bin .
+              /tmp/hello-bin | grep -Fx "go${GO_VERSION}"
+            '
+          docker rmi "${IMAGE}" >/dev/null 2>&1 || true
+
+  stage-assets:
+    name: Stage built Go artifacts on pre-release tag
+    needs: [build, smoke-test]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.smoke-test.result == 'success' && inputs.publish_tag != '' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          path: dist/artifacts
+          merge-multiple: true
+
+      - name: Verify checksums and attach to staging pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH_TAG: ${{ inputs.publish_tag }}
+          GO_VERSION: ${{ inputs.go_version }}
+        run: |
+          set -euo pipefail
+          cd dist/artifacts
+          mapfile -t files < <(find . -maxdepth 1 -type f \( -name "golang-v${GO_VERSION}-*.tar.zst" -o -name "golang-v${GO_VERSION}-*.tar.zst.sha256" -o -name "golang-${GO_VERSION}-*.runtime.unsigned.json" \) -printf '%f\n' | sort)
+          [[ ${#files[@]} -eq 6 ]] || { echo "Expected 6 staged files (amd64+arm64), found ${#files[@]}: ${files[*]}" >&2; exit 1; }
+          for sha in *.tar.zst.sha256; do
+            tar_name="${sha%.sha256}"
+            expected="$(awk '{print $1}' "${sha}")"
+            printf '%s  %s\n' "${expected}" "${tar_name}" | sha256sum --check --status
+          done
+          if ! gh release view "${PUBLISH_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release create "${PUBLISH_TAG}" --repo "${GITHUB_REPOSITORY}" \
+              --prerelease \
+              --title "Staging Go ${GO_VERSION} runtime artifacts" \
+              --notes "Unsigned clean-room Go ${GO_VERSION} runtime artifacts (amd64 + arm64, smoke-tested across 6 distros) awaiting Ed25519 signing." \
+              "${files[@]}"
+          else
+            gh release upload "${PUBLISH_TAG}" --repo "${GITHUB_REPOSITORY}" --clobber "${files[@]}"
+          fi

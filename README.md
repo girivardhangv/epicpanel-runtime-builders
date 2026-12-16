@@ -4,5 +4,7 @@ Public clean-room container build recipes for open-source server runtimes distri
 
 - `ci/postgresql-builder/build.sh` — PostgreSQL server, contrib extensions, and client CLI (`psql`, `pg_dump`, `pg_restore`, `initdb`)
 - `ci/mariadb-builder/build.sh` — MariaDB Server LTS and client tools (`mariadbd`, `mariadb`, `mariadb-dump`, `mariadb-admin`, `mariadb-install-db`)
+- `ci/python-builder/build.sh` (`Containerfile.rocky9`) — Self-contained CPython (`python3`, `pip3`, `venv`, bundled non-glibc shared libraries, portable POSIX wrappers, automatic host CA discovery)
+- `ci/golang-builder/build.sh` — Verified official Go (`go`, `gofmt`) toolchains repackaged into deterministic `.tar.zst` archives
 
-All builds execute natively on `amd64` (`ubuntu-24.04`) and `arm64` (`ubuntu-24.04-arm`) runners without QEMU emulation across Ubuntu 22.04/24.04, Debian 12/13, Amazon Linux 2023, and Rocky Linux 9 containers. Built archives are subsequently verified, Ed25519-signed, and published through EpicPanel's private release pipeline.
+All builds execute natively on `amd64` (`ubuntu-24.04`) and `arm64` (`ubuntu-24.04-arm`) GitHub-hosted public runners without QEMU emulation or private self-hosted runners, and are smoke-tested across Ubuntu 22.04/24.04, Debian 12/13, Amazon Linux 2023, and Rocky Linux 9 containers. Built archives are subsequently verified, Ed25519-signed, and published through EpicPanel's private release pipeline.
