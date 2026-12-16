@@ -102,7 +102,7 @@ jobs:
 
           host_uid="$(id -u)"
           host_gid="$(id -g)"
-          docker run --rm --platform "linux/${TARGET_ARCH}" \
+          docker run --rm --entrypoint="" --platform "linux/${TARGET_ARCH}" \
             -v "${out_dir}:/build/out" \
             -v "${PY_SRC_FILE}:/build/prefetched.tar.xz:ro" \
             -e PREFETCHED_SOURCE=/build/prefetched.tar.xz \
@@ -163,7 +163,7 @@ jobs:
           command -v zstd >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq zstd >/dev/null)
           zstd -dc "${archive}" | tar -xf - -C "${temp}"
           docker pull --platform "linux/${TARGET_ARCH}" "${IMAGE}"
-          docker run --rm --platform "linux/${TARGET_ARCH}" \
+          docker run --rm --entrypoint="" --platform "linux/${TARGET_ARCH}" \
             -e PYTHON_VERSION="${PYTHON_VERSION}" \
             -v "${temp}:/rt:ro" \
             "${IMAGE}" /bin/sh -ec '

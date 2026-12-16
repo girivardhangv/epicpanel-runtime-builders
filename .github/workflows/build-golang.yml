@@ -101,26 +101,32 @@ jobs:
           trap 'rm -rf "${temp}" "${RUNNER_TEMP}/dist-out"' EXIT
           command -v zstd >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq zstd >/dev/null)
           zstd -dc "${archive}" | tar -xf - -C "${temp}"
+          smoke_script="${temp}.smoke.sh"
+          cat > "${smoke_script}" <<'SCRIPT'
+          set -eu
+          export GOROOT=/rt
+          export PATH="/rt/bin:${PATH}"
+          export GOCACHE=/tmp/gocache
+          export GOPATH=/tmp/gopath
+          export HOME=/tmp
+          /rt/bin/go version | grep -Fq "go version go${GO_VERSION} linux/${TARGET_ARCH}"
+          /rt/bin/gofmt -h >/dev/null 2>&1 || true
+          mkdir -p /tmp/hello
+          printf 'module example.com/hello\ngo %s\n' "${GO_VERSION%.*}" > /tmp/hello/go.mod
+          printf 'package main\nimport (\n\t"fmt"\n\t"net/http"\n\t"runtime"\n)\nfunc main() {\n\t_ = http.MethodGet\n\tfmt.Println(runtime.Version())\n}\n' > /tmp/hello/main.go
+          cd /tmp/hello
+          CGO_ENABLED=0 /rt/bin/go build -o /tmp/hello-bin .
+          /tmp/hello-bin | grep -Fx "go${GO_VERSION}"
+          SCRIPT
+          chmod 0755 "${smoke_script}"
           docker pull --platform "linux/${TARGET_ARCH}" "${IMAGE}"
           docker run --rm --platform "linux/${TARGET_ARCH}" \
             -e GO_VERSION="${GO_VERSION}" \
             -e TARGET_ARCH="${TARGET_ARCH}" \
             -v "${temp}:/rt:ro" \
-            "${IMAGE}" /bin/sh -ec '
-              export GOROOT=/rt
-              export PATH="/rt/bin:${PATH}"
-              export GOCACHE=/tmp/gocache
-              export GOPATH=/tmp/gopath
-              export HOME=/tmp
-              /rt/bin/go version | grep -Fq "go version go${GO_VERSION} linux/${TARGET_ARCH}"
-              /rt/bin/gofmt -h >/dev/null 2>&1 || true
-              mkdir -p /tmp/hello
-              printf 'module example.com/hello\ngo %s\n' "${GO_VERSION%.*}" > /tmp/hello/go.mod
-              printf 'package main\nimport (\n\t"fmt"\n\t"net/http"\n\t"runtime"\n)\nfunc main() {\n\t_ = http.MethodGet\n\tfmt.Println(runtime.Version())\n}\n' > /tmp/hello/main.go
-              cd /tmp/hello
-              CGO_ENABLED=0 /rt/bin/go build -o /tmp/hello-bin .
-              /tmp/hello-bin | grep -Fx "go${GO_VERSION}"
-            '
+            -v "${smoke_script}:/smoke.sh:ro" \
+            "${IMAGE}" /bin/sh /smoke.sh
+          rm -f "${smoke_script}"
           docker rmi "${IMAGE}" >/dev/null 2>&1 || true
 
   stage-assets:
