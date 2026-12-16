@@ -9,7 +9,7 @@ ENV SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} TZ=UTC LC_ALL=C.UTF-8 LANG=C.UTF-8
 RUN dnf -y install dnf-plugins-core epel-release && \
     dnf config-manager --set-enabled crb && \
     dnf -y install \
-      gcc gcc-c++ make pkgconfig tar xz gzip bzip2 curl ca-certificates \
+      gcc gcc-c++ make pkgconfig tar xz gzip bzip2 ca-certificates \
       zstd binutils file patchelf python3 \
       openssl-devel zlib-devel bzip2-devel xz-devel sqlite-devel \
       libffi-devel readline-devel ncurses-devel gdbm-devel expat-devel \
