@@ -115,22 +115,8 @@ jobs:
               /rt/bin/go version | grep -Fq "go version go${GO_VERSION} linux/${TARGET_ARCH}"
               /rt/bin/gofmt -h >/dev/null 2>&1 || true
               mkdir -p /tmp/hello
-              cat > /tmp/hello/go.mod <<EOF
-module example.com/hello
-go ${GO_VERSION%.*}
-EOF
-              cat > /tmp/hello/main.go <<EOF
-package main
-import (
-    "fmt"
-    "net/http"
-    "runtime"
-)
-func main() {
-    _ = http.MethodGet
-    fmt.Println(runtime.Version())
-}
-EOF
+              printf 'module example.com/hello\ngo %s\n' "${GO_VERSION%.*}" > /tmp/hello/go.mod
+              printf 'package main\nimport (\n\t"fmt"\n\t"net/http"\n\t"runtime"\n)\nfunc main() {\n\t_ = http.MethodGet\n\tfmt.Println(runtime.Version())\n}\n' > /tmp/hello/main.go
               cd /tmp/hello
               CGO_ENABLED=0 /rt/bin/go build -o /tmp/hello-bin .
               /tmp/hello-bin | grep -Fx "go${GO_VERSION}"
