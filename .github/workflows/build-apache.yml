@@ -1,0 +1,216 @@
+name: Build Managed Apache HTTPD Runtimes
+
+on:
+  workflow_dispatch:
+    inputs:
+      httpd_version:
+        description: Official stable Apache HTTPD version (2.4.x)
+        required: true
+        default: '2.4.72'
+        type: string
+      source_sha256:
+        description: SHA-256 published for https://downloads.apache.org/httpd/httpd-<version>.tar.gz
+        required: true
+        default: '4eafe4aeb1066a1b070c50752524be8ab2a4fad82958148035bc0d05fcce1eb9'
+        type: string
+      apr_version:
+        description: Official APR version bundled with --with-included-apr
+        required: true
+        default: '1.7.6'
+        type: string
+      apr_sha256:
+        description: SHA-256 published for apr-<version>.tar.gz
+        required: true
+        default: '6a10e7f7430510600af25fabf466e1df61aaae910bf1dc5d10c44a4433ccc81d'
+        type: string
+      aprutil_version:
+        description: Official APR-util version bundled with --with-included-apr
+        required: true
+        default: '1.6.6'
+        type: string
+      aprutil_sha256:
+        description: SHA-256 published for apr-util-<version>.tar.gz
+        required: true
+        default: 'acd5f38440eda830e40c4fe35c2a6b8119493cfdba9c9d73d985c317beb4e4f8'
+        type: string
+      publish_tag:
+        description: Optional pre-release tag in this repository for unsigned staging artifacts
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apache-${{ inputs.httpd_version }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }} ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: ubuntu-22.04, image: ubuntu:22.04, arch: amd64, runner: ubuntu-24.04 }
+          - { target: ubuntu-22.04, image: ubuntu:22.04, arch: arm64, runner: ubuntu-24.04-arm }
+          - { target: ubuntu-24.04, image: ubuntu:24.04, arch: amd64, runner: ubuntu-24.04 }
+          - { target: ubuntu-24.04, image: ubuntu:24.04, arch: arm64, runner: ubuntu-24.04-arm }
+          - { target: debian-12, image: debian:12, arch: amd64, runner: ubuntu-24.04 }
+          - { target: debian-12, image: debian:12, arch: arm64, runner: ubuntu-24.04-arm }
+          - { target: debian-13, image: debian:trixie, arch: amd64, runner: ubuntu-24.04 }
+          - { target: debian-13, image: debian:trixie, arch: arm64, runner: ubuntu-24.04-arm }
+          - { target: amzn-2023, image: amazonlinux:2023, arch: amd64, runner: ubuntu-24.04 }
+          - { target: amzn-2023, image: amazonlinux:2023, arch: arm64, runner: ubuntu-24.04-arm }
+          - { target: rocky-9, image: rockylinux:9, arch: amd64, runner: ubuntu-24.04 }
+          - { target: rocky-9, image: rockylinux:9, arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Verify official Apache, APR, and APR-util sources
+        env:
+          HTTPD_VERSION: ${{ inputs.httpd_version }}
+          HTTPD_SHA256: ${{ inputs.source_sha256 }}
+          APR_VERSION: ${{ inputs.apr_version }}
+          APR_SHA256: ${{ inputs.apr_sha256 }}
+          APRUTIL_VERSION: ${{ inputs.aprutil_version }}
+          APRUTIL_SHA256: ${{ inputs.aprutil_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "${HTTPD_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "${APR_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "${APRUTIL_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "${HTTPD_SHA256}" =~ ^[A-Fa-f0-9]{64}$ ]]
+          [[ "${APR_SHA256}" =~ ^[A-Fa-f0-9]{64}$ ]]
+          [[ "${APRUTIL_SHA256}" =~ ^[A-Fa-f0-9]{64}$ ]]
+
+          source_dir="${RUNNER_TEMP}/apache-sources"
+          mkdir -p "${source_dir}"
+          gpg_home="$(mktemp -d "${RUNNER_TEMP}/apache-gpg.XXXXXX")"
+          trap 'rm -rf "${gpg_home}"' EXIT
+          curl --fail --location --retry 5 --retry-all-errors https://downloads.apache.org/httpd/KEYS -o "${gpg_home}/httpd.KEYS"
+          curl --fail --location --retry 5 --retry-all-errors https://downloads.apache.org/apr/KEYS -o "${gpg_home}/apr.KEYS"
+          gpg --batch --homedir "${gpg_home}" --import "${gpg_home}/httpd.KEYS" "${gpg_home}/apr.KEYS" >/dev/null 2>&1
+
+          curl --fail --location --retry 5 --retry-all-errors \
+            "https://downloads.apache.org/httpd/httpd-${HTTPD_VERSION}.tar.gz" \
+            -o "${source_dir}/httpd-${HTTPD_VERSION}.tar.gz"
+          curl --fail --location --retry 5 --retry-all-errors \
+            "https://downloads.apache.org/httpd/httpd-${HTTPD_VERSION}.tar.gz.asc" \
+            -o "${gpg_home}/httpd.asc"
+          printf '%s  %s\n' "${HTTPD_SHA256,,}" "${source_dir}/httpd-${HTTPD_VERSION}.tar.gz" | sha256sum --check --status
+          gpg --batch --homedir "${gpg_home}" --verify "${gpg_home}/httpd.asc" "${source_dir}/httpd-${HTTPD_VERSION}.tar.gz"
+
+          curl --fail --location --retry 5 --retry-all-errors \
+            "https://downloads.apache.org/apr/apr-${APR_VERSION}.tar.gz" \
+            -o "${source_dir}/apr-${APR_VERSION}.tar.gz"
+          curl --fail --location --retry 5 --retry-all-errors \
+            "https://downloads.apache.org/apr/apr-${APR_VERSION}.tar.gz.asc" \
+            -o "${gpg_home}/apr.asc"
+          printf '%s  %s\n' "${APR_SHA256,,}" "${source_dir}/apr-${APR_VERSION}.tar.gz" | sha256sum --check --status
+          gpg --batch --homedir "${gpg_home}" --verify "${gpg_home}/apr.asc" "${source_dir}/apr-${APR_VERSION}.tar.gz"
+
+          curl --fail --location --retry 5 --retry-all-errors \
+            "https://downloads.apache.org/apr/apr-util-${APRUTIL_VERSION}.tar.gz" \
+            -o "${source_dir}/apr-util-${APRUTIL_VERSION}.tar.gz"
+          curl --fail --location --retry 5 --retry-all-errors \
+            "https://downloads.apache.org/apr/apr-util-${APRUTIL_VERSION}.tar.gz.asc" \
+            -o "${gpg_home}/aprutil.asc"
+          printf '%s  %s\n' "${APRUTIL_SHA256,,}" "${source_dir}/apr-util-${APRUTIL_VERSION}.tar.gz" | sha256sum --check --status
+          gpg --batch --homedir "${gpg_home}" --verify "${gpg_home}/aprutil.asc" "${source_dir}/apr-util-${APRUTIL_VERSION}.tar.gz"
+
+          echo "APACHE_SOURCE_DIR=${source_dir}" >> "${GITHUB_ENV}"
+
+      - name: Build and smoke-test Apache HTTPD in target distro container
+        env:
+          HTTPD_VERSION: ${{ inputs.httpd_version }}
+          HTTPD_SHA256: ${{ inputs.source_sha256 }}
+          APR_VERSION: ${{ inputs.apr_version }}
+          APR_SHA256: ${{ inputs.apr_sha256 }}
+          APRUTIL_VERSION: ${{ inputs.aprutil_version }}
+          APRUTIL_SHA256: ${{ inputs.aprutil_sha256 }}
+          TARGET_OS: ${{ matrix.target }}
+          TARGET_ARCH: ${{ matrix.arch }}
+          BUILD_IMAGE: ${{ matrix.image }}
+          SOURCE_DATE_EPOCH: '1765000000'
+        run: |
+          set -euo pipefail
+          work_host="$(mktemp -d "${RUNNER_TEMP}/apache-work.XXXXXX")"
+          mkdir -p "${work_host}/out"
+          echo "ARTIFACT_DIR=${work_host}/out" >> "${GITHUB_ENV}"
+          cp -a ci/apache-builder/. "${work_host}/"
+          cp -a "${APACHE_SOURCE_DIR}/." "${work_host}/"
+
+          archive="${work_host}/out/epicpanel-apache-${HTTPD_VERSION}-${TARGET_OS}-${TARGET_ARCH}.tar.gz"
+          docker pull --platform "linux/${TARGET_ARCH}" "${BUILD_IMAGE}"
+          host_uid="$(id -u)"
+          host_gid="$(id -g)"
+          docker run --rm --init --platform "linux/${TARGET_ARCH}" \
+            -e HTTPD_VERSION -e HTTPD_SHA256 -e APR_VERSION -e APR_SHA256 \
+            -e APRUTIL_VERSION -e APRUTIL_SHA256 -e TARGET_OS -e TARGET_ARCH \
+            -e BUILD_IMAGE -e SOURCE_DATE_EPOCH \
+            -e HOST_UID="${host_uid}" -e HOST_GID="${host_gid}" \
+            -v "${work_host}:/work" \
+            "${BUILD_IMAGE}" sh -ec '
+              trap "chown -R ${HOST_UID}:${HOST_GID} /work/out 2>/dev/null || true" EXIT
+              bash /work/build.sh
+            '
+
+          stage="$(mktemp -d "${RUNNER_TEMP}/apache-stage.XXXXXX")"
+          trap 'rm -rf "${stage}"' EXIT
+          tar -xzf "${archive}" -C "${stage}"
+          docker run --rm --platform "linux/${TARGET_ARCH}" -e HTTPD_VERSION \
+            -v "${stage}:/rt:ro" "${BUILD_IMAGE}" sh -ec '
+              /rt/bin/httpd -v | grep -Fq "Apache/${HTTPD_VERSION}"
+              test -f /rt/modules/mod_logio.so
+              ! ldd /rt/bin/httpd | grep -q "not found"
+            '
+
+      - uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        with:
+          name: apache-${{ inputs.httpd_version }}-${{ matrix.target }}-${{ matrix.arch }}
+          path: ${{ env.ARTIFACT_DIR }}/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Clean per-job temporary build directory
+        if: always() && env.ARTIFACT_DIR != ''
+        run: rm -rf "${ARTIFACT_DIR%/*}"
+
+  stage-assets:
+    name: Stage built Apache artifacts on pre-release tag
+    needs: build
+    if: ${{ success() && inputs.publish_tag != '' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          path: dist/artifacts
+          merge-multiple: true
+
+      - name: Verify checksums and attach artifacts to staging release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH_TAG: ${{ inputs.publish_tag }}
+          HTTPD_VERSION: ${{ inputs.httpd_version }}
+        run: |
+          set -euo pipefail
+          cd dist/artifacts
+          mapfile -t files < <(find . -maxdepth 1 -type f \( -name '*.tar.gz' -o -name '*.tar.gz.sha256' -o -name '*.build.json' \) -printf '%f\n' | sort)
+          [[ ${#files[@]} -eq 36 ]] || { echo "Expected 36 artifacts (12 platforms x archive, checksum, build metadata); found ${#files[@]}" >&2; exit 1; }
+          for checksum in *.tar.gz.sha256; do
+            archive="${checksum%.sha256}"
+            expected="$(awk '{print $1}' "${checksum}")"
+            printf '%s  %s\n' "${expected}" "${archive}" | sha256sum --check --status
+          done
+          if gh release view "${PUBLISH_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "Refusing to overwrite staging release ${PUBLISH_TAG}" >&2
+            exit 1
+          fi
+          gh release create "${PUBLISH_TAG}" --repo "${GITHUB_REPOSITORY}" \
+            --prerelease \
+            --title "Staging Apache HTTPD ${HTTPD_VERSION} runtime artifacts" \
+            --notes "Unsigned Apache HTTPD runtime builds with mod_logio, awaiting Ed25519 verification and signing." \
+            "${files[@]}"

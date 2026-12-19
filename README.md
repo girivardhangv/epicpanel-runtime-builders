@@ -2,6 +2,7 @@
 
 Public clean-room container build recipes for open-source server runtimes distributed as verified, self-contained artifacts for EpicPanel:
 
+- `ci/apache-builder/build.sh` — Apache HTTPD with `mod_logio` for verified incoming and outgoing HTTP byte accounting
 - `ci/postgresql-builder/build.sh` — PostgreSQL server, contrib extensions, and client CLI (`psql`, `pg_dump`, `pg_restore`, `initdb`)
 - `ci/mariadb-builder/build.sh` — MariaDB Server LTS and client tools (`mariadbd`, `mariadb`, `mariadb-dump`, `mariadb-admin`, `mariadb-install-db`)
 - `ci/python-builder/build.sh` (`Containerfile.rocky9`) — Self-contained CPython (`python3`, `pip3`, `venv`, bundled non-glibc shared libraries, portable POSIX wrappers, automatic host CA discovery)
