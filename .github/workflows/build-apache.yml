@@ -154,7 +154,7 @@ jobs:
             -e HOST_UID="${host_uid}" -e HOST_GID="${host_gid}" \
             -v "${work_host}:/work" \
             "${BUILD_IMAGE}" sh -ec '
-              trap "chown -R ${HOST_UID}:${HOST_GID} /work/out 2>/dev/null || true" EXIT
+              trap "rm -rf /work/httpd-build /work/httpd-stage /work/artifact-root; chown -R ${HOST_UID}:${HOST_GID} /work 2>/dev/null || true" EXIT
               bash /work/build.sh
             '
 
