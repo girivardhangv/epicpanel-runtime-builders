@@ -38,9 +38,15 @@ on:
         required: false
         default: ''
         type: string
+      artifact_run_id:
+        description: Existing workflow run ID whose uploaded build artifacts should be staged without rebuilding
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: build-apache-${{ inputs.httpd_version }}
@@ -49,6 +55,7 @@ concurrency:
 jobs:
   build:
     name: Build ${{ matrix.target }} ${{ matrix.arch }}
+    if: ${{ inputs.artifact_run_id == '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -182,11 +189,20 @@ jobs:
   stage-assets:
     name: Stage built Apache artifacts on pre-release tag
     needs: build
-    if: ${{ success() && inputs.publish_tag != '' }}
+    if: ${{ !cancelled() && inputs.publish_tag != '' && (needs.build.result == 'success' || (inputs.artifact_run_id != '' && needs.build.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        if: ${{ inputs.artifact_run_id == '' }}
         with:
+          path: dist/artifacts
+          merge-multiple: true
+
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        if: ${{ inputs.artifact_run_id != '' }}
+        with:
+          run-id: ${{ inputs.artifact_run_id }}
+          github-token: ${{ github.token }}
           path: dist/artifacts
           merge-multiple: true
 
