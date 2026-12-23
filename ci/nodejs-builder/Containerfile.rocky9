@@ -1,0 +1,16 @@
+FROM rockylinux:9
+
+ARG SOURCE_DATE_EPOCH=1765000000
+ENV SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} TZ=UTC LC_ALL=C.UTF-8 LANG=C.UTF-8
+
+# Build against Rocky 9's glibc 2.34 baseline. Build tools remain confined to
+# this CI image and are never installed on EpicPanel customer servers.
+RUN dnf -y install dnf-plugins-core epel-release && \
+    dnf config-manager --set-enabled crb && \
+    dnf -y install gcc-toolset-13 gcc-toolset-13-gcc-c++ make python3 xz tar zstd gnupg2 git patch binutils file patchelf && \
+    dnf clean all
+
+WORKDIR /build
+COPY build.sh /build/build.sh
+RUN chmod 0755 /build/build.sh
+ENTRYPOINT ["/build/build.sh"]

@@ -1,0 +1,232 @@
+schema_version: 1
+catalog_revision: 2026120601
+
+targets:
+  linux-x86_64-glibc234:
+    containerfile: Containerfile.rocky9
+    arch: amd64
+    libc_family: glibc
+    min_libc_version: "2.34"
+    openssl_series: "3.x"
+    cpu_baseline: "x86-64-v2"
+  linux-aarch64-glibc234:
+    containerfile: Containerfile.rocky9
+    arch: arm64
+    libc_family: glibc
+    min_libc_version: "2.34"
+    openssl_series: "3.x"
+    cpu_baseline: "armv8-a"
+  linux-x86_64-musl12:
+    containerfile: Containerfile.alpine
+    arch: amd64
+    libc_family: musl
+    min_libc_version: "1.2.4"
+    openssl_series: "3.x"
+    cpu_baseline: "x86-64-v2"
+  linux-aarch64-musl12:
+    containerfile: Containerfile.alpine
+    arch: arm64
+    libc_family: musl
+    min_libc_version: "1.2.4"
+    openssl_series: "3.x"
+    cpu_baseline: "armv8-a"
+
+php_series:
+  "8.2":
+    release_version: "8.2.27"
+    zend_module_api: "20220829"
+    zend_extension_api: "420220829"
+    support_status: "security_only"
+    recommended: false
+    eol_date: "2026-12-31"
+    opcache_builtin: false
+    source_url: "https://www.php.net/distributions/php-8.2.27.tar.xz"
+    gpg_key_fingerprints:
+      - "39B641343D8C104B2B146DC3F9C39DC0B9698544"
+      - "E60913E4DF209907D8E30D96659A97C9CF2A795A"
+  "8.3":
+    release_version: "8.3.28"
+    zend_module_api: "20230831"
+    zend_extension_api: "420230831"
+    support_status: "security_only"
+    recommended: false
+    eol_date: "2027-12-31"
+    opcache_builtin: false
+    source_url: "https://www.php.net/distributions/php-8.3.28.tar.xz"
+    gpg_key_fingerprints:
+      - "1198C0117593497A5EC5C199286AF1F9897469DC"
+      - "AFD8691FDAEDF03BDF6E460563F15A9B715376CA"
+  "8.4":
+    release_version: "8.4.15"
+    zend_module_api: "20240924"
+    zend_extension_api: "420240924"
+    support_status: "active"
+    recommended: true
+    eol_date: "2028-12-31"
+    opcache_builtin: false
+    source_url: "https://www.php.net/distributions/php-8.4.15.tar.xz"
+    gpg_key_fingerprints:
+      - "AFD8691FDAEDF03BDF6E460563F15A9B715376CA"
+      - "D66C9593118BCCB6C58B3F7252B0F1A62C98A7A1"
+  "8.5":
+    release_version: "8.5.1"
+    zend_module_api: "20250925"
+    zend_extension_api: "420250925"
+    support_status: "active"
+    recommended: false
+    eol_date: "2029-12-31"
+    # PHP 8.5 compiles OPcache into core; no opcache.so is emitted.
+    opcache_builtin: true
+    source_url: "https://www.php.net/distributions/php-8.5.1.tar.xz"
+    gpg_key_fingerprints:
+      - "D66C9593118BCCB6C58B3F7252B0F1A62C98A7A1"
+      - "6E4F6AB321FDC07F2C332E3AC2BF0BC433CFC8B3"
+  "8.6":
+    release_version: "8.6.1"
+    zend_module_api: "20261112"
+    zend_extension_api: "420261112"
+    support_status: "active"
+    recommended: false
+    eol_date: "2030-12-31"
+    # PHP 8.6 compiles OPcache into core; no opcache.so is emitted.
+    opcache_builtin: true
+    source_url: "https://www.php.net/distributions/php-8.6.1.tar.xz"
+    gpg_key_fingerprints:
+      - "D95C03BC702BE9515344AE3374E44BC9067701A5"
+      - "016895DE9A475111D537A6E69134FF30BC5A99B5"
+      - "5CFF17B64DC1C244F5D0EAC3E43535E2EB19010E"
+
+extensions:
+  core_builtin:
+    - pdo
+    - mysqlnd
+    - fileinfo
+    - mbstring
+    - openssl
+    - curl
+    - json
+    - filter
+    - hash
+    - session
+    - tokenizer
+    - xml
+    - dom
+    - simplexml
+    - xmlreader
+    - xmlwriter
+  in_tree_shared:
+    - name: opcache
+      extension_type: zend_extension
+      ini_priority: 10
+      default_enabled: true
+      max_php_before_builtin: "8.4"
+      description: "Zend OPcache bytecode optimizer (built-in automatically from PHP 8.5+)"
+    - name: gd
+      extension_type: extension
+      ini_priority: 20
+      default_enabled: true
+      shared_libs: ["libpng16.so.16", "libjpeg.so.62", "libwebp.so.7", "libfreetype.so.6"]
+      description: "GD image processing library"
+    - name: intl
+      extension_type: extension
+      ini_priority: 20
+      default_enabled: true
+      shared_libs: ["libicuuc.so", "libicui18n.so"]
+      description: "Internationalization extension backed by ICU"
+    - name: soap
+      extension_type: extension
+      ini_priority: 20
+      default_enabled: false
+      description: "SOAP protocol client and server support"
+    - name: zip
+      extension_type: extension
+      ini_priority: 20
+      default_enabled: true
+      description: "ZIP archive handling using bundled private libzip"
+    - name: bcmath
+      extension_type: extension
+      ini_priority: 20
+      default_enabled: true
+      description: "Arbitrary precision mathematics"
+    - name: gmp
+      extension_type: extension
+      ini_priority: 20
+      default_enabled: false
+      shared_libs: ["libgmp.so.10"]
+      description: "GNU Multiple Precision arithmetic"
+    - name: ldap
+      extension_type: extension
+      ini_priority: 20
+      default_enabled: false
+      shared_libs: ["libldap.so.2"]
+      description: "LDAP directory protocol client"
+    - name: pdo_pgsql
+      extension_type: extension
+      ini_priority: 30
+      depends_on: ["pdo"]
+      default_enabled: true
+      shared_libs: ["libpq.so.5"]
+      description: "PDO PostgreSQL driver"
+    - name: pgsql
+      extension_type: extension
+      ini_priority: 20
+      default_enabled: false
+      shared_libs: ["libpq.so.5"]
+      description: "Native PostgreSQL client extension"
+    - name: mysqli
+      extension_type: extension
+      ini_priority: 20
+      default_enabled: true
+      description: "MySQL improved driver (mysqlnd)"
+    - name: pdo_mysql
+      extension_type: extension
+      ini_priority: 30
+      depends_on: ["pdo"]
+      default_enabled: true
+      description: "PDO MySQL driver (mysqlnd)"
+    - name: sodium
+      extension_type: builtin
+      ini_priority: 20
+      default_enabled: true
+      description: "Libsodium modern cryptography"
+  pecl_shared:
+    - name: igbinary
+      version: "3.2.17RC1"
+      ini_priority: 15
+      default_enabled: true
+      url: "https://pecl.php.net/get/igbinary-3.2.17RC1.tgz"
+      description: "Compact binary serializer for PHP"
+    - name: apcu
+      version: "5.1.28"
+      ini_priority: 20
+      default_enabled: false
+      url: "https://pecl.php.net/get/apcu-5.1.28.tgz"
+      description: "In-memory key-value user data cache"
+    - name: redis
+      version: "6.3.0"
+      ini_priority: 25
+      depends_on: ["igbinary"]
+      default_enabled: false
+      url: "https://pecl.php.net/get/redis-6.3.0.tgz"
+      description: "phpredis extension with igbinary serialization support"
+    - name: imagick
+      version: "3.8.1"
+      ini_priority: 20
+      default_enabled: false
+      url: "https://pecl.php.net/get/imagick-3.8.1.tgz"
+      description: "ImageMagick wrapper backed by bundled private libMagickWand"
+    - name: memcached
+      version: "3.4.0"
+      ini_priority: 25
+      depends_on: ["igbinary"]
+      default_enabled: false
+      shared_libs: ["libmemcached.so.11"]
+      url: "https://pecl.php.net/get/memcached-3.4.0.tgz"
+      description: "Memcached client extension"
+    - name: xdebug
+      version: "3.5.0"
+      extension_type: zend_extension
+      ini_priority: 99
+      default_enabled: false
+      url: "https://pecl.php.net/get/xdebug-3.5.0.tgz"
+      description: "Step debugger and profiler (Zend extension)"

@@ -44,7 +44,6 @@ configure_flags=(
     "--enable-proxy-wstunnel"
     "--enable-rewrite"
     "--enable-headers"
-    "--enable-logio"
     "--enable-remoteip"
     "--enable-setenvif"
     "--enable-alias"
@@ -168,40 +167,6 @@ for libname in sorted(seen):
     subprocess.check_call(["patchelf", "--set-rpath", "$ORIGIN", seen[libname]])
 PY
 
-[[ -f "${artifact_root}/modules/mod_logio.so" ]] || {
-    echo "managed Apache build is missing mod_logio.so required for HTTP byte accounting" >&2
-    exit 1
-}
-validation_conf="${work_dir}/apache-logio-validation.conf"
-cat >"${validation_conf}" <<EOF
-ServerRoot "${artifact_root}"
-ServerName localhost
-PidFile "${work_dir}/apache-logio-validation.pid"
-ErrorLog /dev/null
-Listen 127.0.0.1:8080
-LoadModule mpm_event_module modules/mod_mpm_event.so
-LoadModule unixd_module modules/mod_unixd.so
-LoadModule authz_core_module modules/mod_authz_core.so
-LoadModule log_config_module modules/mod_log_config.so
-LoadModule logio_module modules/mod_logio.so
-User "#65534"
-Group "#65534"
-<IfModule logio_module>
-    LogFormat "%I %O %>s" epicpanel_http_accounting
-</IfModule>
-<IfModule !logio_module>
-    LogFormat "%b %>s" epicpanel_http_accounting
-</IfModule>
-<VirtualHost 127.0.0.1:8080>
-    ErrorLog /dev/null
-    CustomLog /dev/null epicpanel_http_accounting
-</VirtualHost>
-EOF
-"${artifact_root}/bin/httpd" -t -f "${validation_conf}"
-fallback_conf="${work_dir}/apache-logio-fallback-validation.conf"
-sed '/LoadModule logio_module /d' "${validation_conf}" >"${fallback_conf}"
-"${artifact_root}/bin/httpd" -t -f "${fallback_conf}"
-
 if [[ -n "$(find "${artifact_root}" -type l)" ]]; then
     echo "Symlinks are forbidden in managed Apache archives" >&2
     exit 1
@@ -221,7 +186,7 @@ fi
 os_id="$(. /etc/os-release; printf '%s' "${ID}")"
 case "${os_id}" in
     ubuntu|debian)
-        if [[ "${target_os}" == "debian-13" || "${target_os}" == "ubuntu-24.04" ]]; then
+        if dpkg -s libssl3t64 >/dev/null 2>&1; then
             deps='["libc6","libssl3t64","zlib1g"]'
         else
             deps='["libc6","libssl3","zlib1g"]'
@@ -238,7 +203,7 @@ compiler="$(cc --version | head -n1)"
 python3 - "${artifact_root}/build.json" "${HTTPD_VERSION}" "${target_os}" "${target_arch}" "${HTTPD_SHA256,,}" "${build_image}" "${compiler}" "${deps}" "${libc}" "${configure_flags[@]}" <<'PY'
 import json, sys
 out, version, target_os, arch, source_hash, image, compiler, deps, libc, *flags = sys.argv[1:]
-modules = ["mpm_event", "ssl", "http2", "proxy", "proxy_fcgi", "proxy_http", "proxy_wstunnel", "rewrite", "headers", "logio", "remoteip", "setenvif", "alias", "deflate", "expires", "socache_shmcb"]
+modules = ["mpm_event", "ssl", "http2", "proxy", "proxy_fcgi", "proxy_http", "proxy_wstunnel", "rewrite", "headers", "remoteip", "setenvif", "alias", "deflate", "expires", "socache_shmcb"]
 with open(out, "w", encoding="utf-8") as fh:
     json.dump({
         "version": version,

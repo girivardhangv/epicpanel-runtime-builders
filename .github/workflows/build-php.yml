@@ -1,0 +1,220 @@
+name: Build Managed PHP Runtimes
+
+on:
+  workflow_dispatch:
+    inputs:
+      php_series:
+        description: "PHP series (8.2, 8.3, 8.4, 8.5, 8.6, or all)"
+        required: true
+        default: "8.6"
+        type: string
+      channel:
+        description: "Target update channel metadata (stable | beta | dev)"
+        type: choice
+        options: [stable, beta, dev]
+        default: "stable"
+      publish_tag:
+        description: "Optional staging pre-release tag on this repo to attach built bundle archives (e.g. build-php-8.6.1)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-php-${{ inputs.php_series }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Resolve Runtime Build Parameters
+    runs-on: ubuntu-24.04
+    outputs:
+      php_series: ${{ steps.meta.outputs.php_series }}
+      channel: ${{ steps.meta.outputs.channel }}
+    steps:
+      - id: meta
+        run: |
+          echo "php_series=${{ inputs.php_series || '8.6' }}" >> "$GITHUB_OUTPUT"
+          echo "channel=${{ inputs.channel || 'stable' }}" >> "$GITHUB_OUTPUT"
+
+  build-matrix:
+    name: Build PHP ${{ matrix.series }} (${{ matrix.target }})
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { series: "8.2", version: "8.2.27", eol: "2026-12-31", security_status: "security_only", target: "linux-x86_64-glibc234", containerfile: "Containerfile.rocky9", arch: "amd64", runner: ubuntu-24.04 }
+          - { series: "8.2", version: "8.2.27", eol: "2026-12-31", security_status: "security_only", target: "linux-aarch64-glibc234", containerfile: "Containerfile.rocky9", arch: "arm64", runner: ubuntu-24.04-arm }
+          - { series: "8.3", version: "8.3.28", eol: "2027-12-31", security_status: "security_only", target: "linux-x86_64-glibc234", containerfile: "Containerfile.rocky9", arch: "amd64", runner: ubuntu-24.04 }
+          - { series: "8.3", version: "8.3.28", eol: "2027-12-31", security_status: "security_only", target: "linux-aarch64-glibc234", containerfile: "Containerfile.rocky9", arch: "arm64", runner: ubuntu-24.04-arm }
+          - { series: "8.4", version: "8.4.15", eol: "2028-12-31", security_status: "supported", target: "linux-x86_64-glibc234", containerfile: "Containerfile.rocky9", arch: "amd64", runner: ubuntu-24.04 }
+          - { series: "8.4", version: "8.4.15", eol: "2028-12-31", security_status: "supported", target: "linux-aarch64-glibc234", containerfile: "Containerfile.rocky9", arch: "arm64", runner: ubuntu-24.04-arm }
+          - { series: "8.5", version: "8.5.1", eol: "2029-12-31", security_status: "supported", target: "linux-x86_64-glibc234", containerfile: "Containerfile.rocky9", arch: "amd64", runner: ubuntu-24.04 }
+          - { series: "8.5", version: "8.5.1", eol: "2029-12-31", security_status: "supported", target: "linux-aarch64-glibc234", containerfile: "Containerfile.rocky9", arch: "arm64", runner: ubuntu-24.04-arm }
+          - { series: "8.6", version: "8.6.1", eol: "2030-12-31", security_status: "supported", target: "linux-x86_64-glibc234", containerfile: "Containerfile.rocky9", arch: "amd64", runner: ubuntu-24.04 }
+          - { series: "8.6", version: "8.6.1", eol: "2030-12-31", security_status: "supported", target: "linux-aarch64-glibc234", containerfile: "Containerfile.rocky9", arch: "arm64", runner: ubuntu-24.04-arm }
+          - { series: "8.4", version: "8.4.15", eol: "2028-12-31", security_status: "supported", target: "linux-x86_64-musl12", containerfile: "Containerfile.alpine", arch: "amd64", runner: ubuntu-24.04 }
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Skip unselected series on manual dispatch
+        id: filter
+        run: |
+          want="${{ needs.prepare.outputs.php_series }}"
+          if [[ "$want" != "all" && "$want" != "${{ matrix.series }}" ]]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build OCI builder image
+        if: steps.filter.outputs.skip == 'false'
+        run: |
+          docker build --platform "linux/${{ matrix.arch }}" \
+            -t "epicpanel-php-builder:${{ matrix.target }}" \
+            -f "ci/php-builder/${{ matrix.containerfile }}" \
+            ci/php-builder
+
+      - name: Compile, verify ABI, generate SBOM, and package PHP runtime
+        if: steps.filter.outputs.skip == 'false'
+        env:
+          SECURITY_STATUS: ${{ matrix.security_status }}
+          EOL_DATE: ${{ matrix.eol }}
+          RELEASE_CHANNEL: ${{ needs.prepare.outputs.channel }}
+        run: |
+          out_dir="$(mktemp -d "${RUNNER_TEMP}/php-out.XXXXXX")"
+          echo "PHP_OUT_DIR=${out_dir}" >> "${GITHUB_ENV}"
+          host_uid="$(id -u)"
+          host_gid="$(id -g)"
+          docker run --rm --init --platform "linux/${{ matrix.arch }}" --network=host \
+            -v "${out_dir}:/build/out" \
+            -e SECURITY_STATUS \
+            -e EOL_DATE \
+            -e RELEASE_CHANNEL \
+            -e HOST_UID="${host_uid}" -e HOST_GID="${host_gid}" \
+            "epicpanel-php-builder:${{ matrix.target }}" \
+            sh -ec '
+              trap "chown -R ${HOST_UID}:${HOST_GID} /build/out 2>/dev/null || true" INT TERM EXIT
+              exec /build/scripts/package.sh "$@"
+            ' _ "${{ matrix.series }}" "${{ matrix.version }}" "${{ matrix.target }}"
+
+      - uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        if: steps.filter.outputs.skip == 'false'
+        with:
+          name: php-${{ matrix.series }}-${{ matrix.target }}
+          path: ${{ env.PHP_OUT_DIR }}/
+
+      - name: Clean per-job PHP output directory
+        if: always() && env.PHP_OUT_DIR != ''
+        run: rm -rf "${PHP_OUT_DIR}"
+
+  verify-runtime-smoke:
+    name: Verify PHP ${{ matrix.target }} on ${{ matrix.image }}
+    needs: [prepare, build-matrix]
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x86_64-glibc234, arch: amd64, runner: ubuntu-24.04, image: ubuntu:22.04 }
+          - { target: linux-x86_64-glibc234, arch: amd64, runner: ubuntu-24.04, image: ubuntu:24.04 }
+          - { target: linux-x86_64-glibc234, arch: amd64, runner: ubuntu-24.04, image: ubuntu:26.04 }
+          - { target: linux-x86_64-glibc234, arch: amd64, runner: ubuntu-24.04, image: debian:12 }
+          - { target: linux-x86_64-glibc234, arch: amd64, runner: ubuntu-24.04, image: debian:trixie }
+          - { target: linux-x86_64-glibc234, arch: amd64, runner: ubuntu-24.04, image: amazonlinux:2023 }
+          - { target: linux-x86_64-glibc234, arch: amd64, runner: ubuntu-24.04, image: rockylinux:9 }
+          - { target: linux-x86_64-glibc234, arch: amd64, runner: ubuntu-24.04, image: almalinux:9 }
+          - { target: linux-x86_64-glibc234, arch: amd64, runner: ubuntu-24.04, image: rockylinux:10 }
+          - { target: linux-x86_64-glibc234, arch: amd64, runner: ubuntu-24.04, image: almalinux:10 }
+          - { target: linux-aarch64-glibc234, arch: arm64, runner: ubuntu-24.04-arm, image: ubuntu:22.04 }
+          - { target: linux-aarch64-glibc234, arch: arm64, runner: ubuntu-24.04-arm, image: ubuntu:24.04 }
+          - { target: linux-aarch64-glibc234, arch: arm64, runner: ubuntu-24.04-arm, image: ubuntu:26.04 }
+          - { target: linux-aarch64-glibc234, arch: arm64, runner: ubuntu-24.04-arm, image: debian:12 }
+          - { target: linux-aarch64-glibc234, arch: arm64, runner: ubuntu-24.04-arm, image: debian:trixie }
+          - { target: linux-aarch64-glibc234, arch: arm64, runner: ubuntu-24.04-arm, image: amazonlinux:2023 }
+          - { target: linux-aarch64-glibc234, arch: arm64, runner: ubuntu-24.04-arm, image: rockylinux:9 }
+          - { target: linux-aarch64-glibc234, arch: arm64, runner: ubuntu-24.04-arm, image: almalinux:9 }
+          - { target: linux-aarch64-glibc234, arch: arm64, runner: ubuntu-24.04-arm, image: rockylinux:10 }
+          - { target: linux-aarch64-glibc234, arch: arm64, runner: ubuntu-24.04-arm, image: almalinux:10 }
+    steps:
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          path: built-runtimes
+          merge-multiple: true
+      - name: Extract and smoke-test ${{ matrix.target }} runtimes in ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          tested=0
+          docker pull --platform "linux/${{ matrix.arch }}" "${{ matrix.image }}"
+          for arc in built-runtimes/runtimes/v1/php/*/${{ matrix.target }}/*/*.tar.zst; do
+            [[ -f "$arc" ]] || continue
+            series="$(printf '%s' "$arc" | awk -F'/' '{print $(NF-3)}')"
+            arc_dir="$(cd "$(dirname "$arc")" && pwd)"
+            arc_file="$(basename "$arc")"
+            docker run --rm --platform "linux/${{ matrix.arch }}" -e "SERIES=${series}" -e "ARC_FILE=${arc_file}" \
+              -v "${arc_dir}:/src:ro" "${{ matrix.image }}" \
+              /bin/sh -ec '
+                if command -v apt-get >/dev/null 2>&1; then
+                  apt-get update -qq && apt-get install -y -qq --no-install-recommends zstd tar ca-certificates >/dev/null
+                  ls /lib/*/libssl.so.3 /usr/lib/*/libssl.so.3 >/dev/null 2>&1 || apt-get install -y -qq --no-install-recommends libssl3 >/dev/null
+                elif command -v dnf >/dev/null 2>&1; then
+                  dnf install -y -q zstd tar >/dev/null
+                fi
+                rt="/opt/epicpanel/runtimes/php/${SERIES}"
+                mkdir -p "${rt}"
+                zstd -dc "/src/${ARC_FILE}" | tar -xf - -C "${rt}"
+                "${rt}/bin/php" -v
+                "${rt}/sbin/php-fpm" -v
+                "${rt}/bin/php" -r "echo \"curl_ssl=\" . curl_version()[\"ssl_version\"] . \"\n\";"
+                for so in "${rt}/extensions"/*.so; do
+                  [ -f "$so" ] || continue
+                  ext=$(basename "$so" .so)
+                  case "$ext" in
+                    opcache) "${rt}/bin/php" -n -d "extension_dir=${rt}/extensions" -d zend_extension=opcache.so -r "exit((extension_loaded(\"Zend OPcache\") || extension_loaded(\"opcache\")) ? 0 : 1);" ;;
+                    xdebug) "${rt}/bin/php" -n -d "extension_dir=${rt}/extensions" -d zend_extension=xdebug.so -r "exit(extension_loaded(\"xdebug\") ? 0 : 1);" ;;
+                    redis|memcached) "${rt}/bin/php" -n -d "extension_dir=${rt}/extensions" -d extension=igbinary.so -d "extension=${ext}.so" -r "exit(extension_loaded(\"${ext}\") ? 0 : 1);" ;;
+                    *) "${rt}/bin/php" -n -d "extension_dir=${rt}/extensions" -d "extension=${ext}.so" -r "exit(extension_loaded(\"${ext}\") ? 0 : 1);" ;;
+                  esac
+                done
+                "${rt}/bin/php" -n -d "extension_dir=${rt}/extensions" -d extension=gd.so -r "\$g=gd_info(); if (empty(\$g[\"JPEG Support\"]) || empty(\$g[\"PNG Support\"]) || empty(\$g[\"WebP Support\"]) || empty(\$g[\"FreeType Support\"])) { fwrite(STDERR, json_encode(\$g)); exit(1); }"
+              '
+            tested=$((tested + 1))
+          done
+          docker rmi "${{ matrix.image }}" >/dev/null 2>&1 || true
+          [[ "$tested" -ge 1 ]] || { echo "No ${{ matrix.target }} runtime archives found to smoke test." >&2; exit 1; }
+
+  stage-assets:
+    name: Stage built PHP artifacts on pre-release tag
+    needs: [prepare, build-matrix, verify-runtime-smoke]
+    if: ${{ !cancelled() && needs.build-matrix.result == 'success' && needs.verify-runtime-smoke.result == 'success' && inputs.publish_tag != '' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          path: dist/artifacts
+          merge-multiple: true
+
+      - name: Bundle and attach PHP runtime trees to staging pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH_TAG: ${{ inputs.publish_tag }}
+          PHP_SERIES: ${{ needs.prepare.outputs.php_series }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/bundles
+          bundle="dist/bundles/php-${PHP_SERIES}-artifacts.bundle.tar.gz"
+          tar -czf "${bundle}" -C dist/artifacts .
+          sha256sum "${bundle}" > "${bundle}.sha256"
+          if ! gh release view "${PUBLISH_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release create "${PUBLISH_TAG}" --repo "${GITHUB_REPOSITORY}" \
+              --prerelease \
+              --title "Staging PHP (${PHP_SERIES}) runtime artifacts" \
+              --notes "Unsigned clean-room PHP runtime artifacts awaiting Ed25519 signing." \
+              "${bundle}" "${bundle}.sha256"
+          else
+            gh release upload "${PUBLISH_TAG}" --repo "${GITHUB_REPOSITORY}" --clobber "${bundle}" "${bundle}.sha256"
+          fi

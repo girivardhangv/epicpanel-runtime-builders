@@ -64,6 +64,8 @@ jobs:
           - { target: ubuntu-22.04, image: ubuntu:22.04, arch: arm64, runner: ubuntu-24.04-arm }
           - { target: ubuntu-24.04, image: ubuntu:24.04, arch: amd64, runner: ubuntu-24.04 }
           - { target: ubuntu-24.04, image: ubuntu:24.04, arch: arm64, runner: ubuntu-24.04-arm }
+          - { target: ubuntu-26.04, image: ubuntu:26.04, arch: amd64, runner: ubuntu-24.04 }
+          - { target: ubuntu-26.04, image: ubuntu:26.04, arch: arm64, runner: ubuntu-24.04-arm }
           - { target: debian-12, image: debian:12, arch: amd64, runner: ubuntu-24.04 }
           - { target: debian-12, image: debian:12, arch: arm64, runner: ubuntu-24.04-arm }
           - { target: debian-13, image: debian:trixie, arch: amd64, runner: ubuntu-24.04 }
@@ -72,6 +74,8 @@ jobs:
           - { target: amzn-2023, image: amazonlinux:2023, arch: arm64, runner: ubuntu-24.04-arm }
           - { target: rocky-9, image: rockylinux:9, arch: amd64, runner: ubuntu-24.04 }
           - { target: rocky-9, image: rockylinux:9, arch: arm64, runner: ubuntu-24.04-arm }
+          - { target: rocky-10, image: rockylinux:10, arch: amd64, runner: ubuntu-24.04 }
+          - { target: rocky-10, image: rockylinux:10, arch: arm64, runner: ubuntu-24.04-arm }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -215,7 +219,7 @@ jobs:
           set -euo pipefail
           cd dist/artifacts
           mapfile -t files < <(find . -maxdepth 1 -type f \( -name '*.tar.gz' -o -name '*.tar.gz.sha256' -o -name '*.build.json' \) -printf '%f\n' | sort)
-          [[ ${#files[@]} -eq 36 ]] || { echo "Expected 36 artifacts (12 platforms x archive, checksum, build metadata); found ${#files[@]}" >&2; exit 1; }
+          [[ ${#files[@]} -eq 48 ]] || { echo "Expected 48 artifacts (16 platforms x archive, checksum, build metadata); found ${#files[@]}" >&2; exit 1; }
           for checksum in *.tar.gz.sha256; do
             archive="${checksum%.sha256}"
             expected="$(awk '{print $1}' "${checksum}")"

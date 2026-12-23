@@ -1,0 +1,22 @@
+# Reproducible PHP Runtime Builder (musl >= 1.2 baseline)
+# Produces artifacts compatible with Alpine Linux 3.19+ containers and hosts.
+FROM alpine:3.20
+
+ARG SOURCE_DATE_EPOCH=1765000000
+ENV SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} \
+    TZ=UTC \
+    LC_ALL=C.UTF-8
+
+# Install only compiler/build tooling plus Tier-1 OpenSSL/zlib headers.
+# All extension dependencies are compiled privately into ${PREFIX}/lib by build-deps.sh.
+RUN apk add --no-cache \
+      bash build-base cmake autoconf automake libtool bison flex re2c pkgconf linux-headers \
+      curl wget tar xz bzip2 zstd gnupg git patch patchelf binutils file coreutils python3 perl nasm \
+      openssl-dev zlib-dev
+
+WORKDIR /build
+COPY scripts/ /build/scripts/
+COPY versions.yaml /build/versions.yaml
+RUN chmod +x /build/scripts/*.sh
+
+ENTRYPOINT ["/build/scripts/package.sh"]

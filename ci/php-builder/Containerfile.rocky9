@@ -1,0 +1,45 @@
+# Reproducible PHP Runtime Builder (glibc >= 2.34 baseline)
+# Produces artifacts compatible with RHEL 9 / Alma 9 / Rocky 9,
+# Debian 12+, Ubuntu 22.04+, and Fedora 36+ without bundling glibc.
+FROM rockylinux:9
+
+ARG SOURCE_DATE_EPOCH=1765000000
+ENV SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} \
+    TZ=UTC \
+    LC_ALL=C.UTF-8 \
+    LANG=C.UTF-8
+
+# Install only compiler/build tooling and Tier-1 zlib headers. All PHP & extension
+# libraries (libjpeg-turbo, libpng, libwebp, freetype, icu, gmp, libpq, openldap,
+# libmemcached, ImageMagick, libzip, libxml2, curl, oniguruma, libsodium, argon2,
+# sqlite) are compiled privately into ${PREFIX}/lib so extensions never link against
+# Rocky-specific host SONAMEs like libjpeg.so.62 or libicuuc.so.67.
+RUN dnf -y install dnf-plugins-core epel-release && \
+    dnf config-manager --set-enabled crb && \
+    dnf -y install --allowerasing \
+      gcc gcc-c++ make cmake autoconf automake libtool bison flex re2c pkgconfig \
+      curl wget tar xz bzip2 zstd gnupg2 git patch patchelf binutils file python3 perl-core nasm \
+      zlib-devel \
+    && dnf clean all
+
+# Compile OpenSSL 3.0.2 as a build-time-only ABI sysroot so ELF imports only depend on
+# OPENSSL_3.0.0 (compatible with Ubuntu 22.04+, Debian 12+, Rocky 9+, Alma 9+) while
+# dynamically linking host OS libssl.so.3/libcrypto.so.3 at runtime (never bundled).
+RUN set -eu; \
+    mkdir -p /tmp/ossl-build; \
+    curl -fsSL --retry 3 -o /tmp/ossl-build/openssl-3.0.2.tar.gz \
+      "https://github.com/openssl/openssl/releases/download/openssl-3.0.2/openssl-3.0.2.tar.gz"; \
+    echo "98e91ccead4d4756ae3c9cde5e09191a8e586d9f4d50838e7ec09d6411dfdb63  /tmp/ossl-build/openssl-3.0.2.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/ossl-build/openssl-3.0.2.tar.gz -C /tmp/ossl-build; \
+    cd /tmp/ossl-build/openssl-3.0.2; \
+    ./config --prefix=/opt/openssl-30-sysroot --libdir=lib shared zlib no-tests; \
+    make -j"$(nproc)"; \
+    make install_sw; \
+    rm -rf /tmp/ossl-build /opt/openssl-30-sysroot/bin /opt/openssl-30-sysroot/ssl /opt/openssl-30-sysroot/lib/*.a
+
+WORKDIR /build
+COPY scripts/ /build/scripts/
+COPY versions.yaml /build/versions.yaml
+RUN chmod +x /build/scripts/*.sh
+
+ENTRYPOINT ["/build/scripts/package.sh"]

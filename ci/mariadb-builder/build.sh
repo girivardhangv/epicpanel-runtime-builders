@@ -331,7 +331,7 @@ rm -rf "${smoke_data}"
 os_id="$(. /etc/os-release; printf '%s' "${ID}")"
 case "${os_id}" in
     ubuntu|debian)
-        if [[ "${target_os}" == "debian-13" || "${target_os}" == "ubuntu-24.04" ]]; then
+        if dpkg -s libssl3t64 >/dev/null 2>&1; then
             deps='["libc6","libssl3t64","zlib1g"]'
         else
             deps='["libc6","libssl3","zlib1g"]'
