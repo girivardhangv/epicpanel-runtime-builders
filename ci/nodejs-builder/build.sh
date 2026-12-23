@@ -68,8 +68,10 @@ elif [[ -f /opt/rh/gcc-toolset-12/enable ]]; then
   source /opt/rh/gcc-toolset-12/enable
 fi
 export CC=gcc CXX=g++ CFLAGS CXXFLAGS="${CFLAGS}" SOURCE_DATE_EPOCH
+PYTHON_BIN="$(command -v python3.12 || command -v python3.11 || command -v python3)"
+export PYTHON="${PYTHON_BIN}"
 cd "${SOURCE_DIR}"
-./configure --prefix=/opt/epicpanel/runtime --with-intl=full-icu
+"${PYTHON_BIN}" ./configure --prefix=/opt/epicpanel/runtime --with-intl=full-icu
 make -j"$(nproc)"
 make install DESTDIR="${STAGE}"
 

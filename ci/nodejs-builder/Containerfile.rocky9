@@ -7,7 +7,8 @@ ENV SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} TZ=UTC LC_ALL=C.UTF-8 LANG=C.UTF-8
 # this CI image and are never installed on EpicPanel customer servers.
 RUN dnf -y install dnf-plugins-core epel-release && \
     dnf config-manager --set-enabled crb && \
-    dnf -y install gcc-toolset-13 gcc-toolset-13-gcc-c++ make python3 xz tar zstd gnupg2 git patch binutils file patchelf && \
+    dnf -y install gcc-toolset-13 gcc-toolset-13-gcc-c++ make python3.12 xz tar zstd gnupg2 git patch binutils file patchelf && \
+    ln -sf /usr/bin/python3.12 /usr/local/bin/python3 && \
     dnf clean all
 
 WORKDIR /build

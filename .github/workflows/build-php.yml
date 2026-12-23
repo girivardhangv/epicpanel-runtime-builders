@@ -99,7 +99,7 @@ jobs:
             "epicpanel-php-builder:${{ matrix.target }}" \
             sh -ec '
               trap "chown -R ${HOST_UID}:${HOST_GID} /build/out 2>/dev/null || true" INT TERM EXIT
-              exec /build/scripts/package.sh "$@"
+              /build/scripts/package.sh "$@"
             ' _ "${{ matrix.series }}" "${{ matrix.version }}" "${{ matrix.target }}"
 
       - uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3

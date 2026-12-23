@@ -51,15 +51,21 @@ if [[ "${SERIES}" == "8.5" || "${SERIES}" == "8.6" ]]; then
 else
   build_pecl "igbinary" "3.2.16" "https://pecl.php.net/get/igbinary-3.2.16.tgz"
 fi
-build_pecl "apcu" "5.1.28" "https://pecl.php.net/get/apcu-5.1.28.tgz"
-build_pecl "redis" "6.3.0" "https://pecl.php.net/get/redis-6.3.0.tgz" --enable-redis-igbinary
-build_pecl "imagick" "3.8.1" "https://pecl.php.net/get/imagick-3.8.1.tgz" \
-  --with-imagick="${PREFIX}" ac_cv_func_omp_pause_resource_all=no
-build_pecl "memcached" "3.4.0" "https://pecl.php.net/get/memcached-3.4.0.tgz" \
-  --with-libmemcached-dir="${PREFIX}" --disable-memcached-sasl --enable-memcached-igbinary
 if [[ "${SERIES}" == "8.6" ]]; then
+  build_pecl "apcu" "5.2.0" "https://pecl.php.net/get/apcu-5.2.0.tgz"
+  build_pecl "redis" "6.4.0" "https://pecl.php.net/get/redis-6.4.0.tgz" --enable-redis-igbinary
+  build_pecl "imagick" "6e058f221ce6e51173608b99da6e47e45b621934" "https://github.com/Imagick/imagick/archive/6e058f221ce6e51173608b99da6e47e45b621934.tar.gz" \
+    --with-imagick="${PREFIX}" ac_cv_func_omp_pause_resource_all=no
+  build_pecl "memcached" "f9c47538335df2040a0c2fc2a838ca65e59084fa" "https://github.com/php-memcached-dev/php-memcached/archive/f9c47538335df2040a0c2fc2a838ca65e59084fa.tar.gz" \
+    --with-libmemcached-dir="${PREFIX}" --disable-memcached-sasl --enable-memcached-igbinary
   build_pecl "xdebug" "3.6.0alpha1" "https://xdebug.org/files/xdebug-3.6.0alpha1.tgz"
 else
+  build_pecl "apcu" "5.1.28" "https://pecl.php.net/get/apcu-5.1.28.tgz"
+  build_pecl "redis" "6.3.0" "https://pecl.php.net/get/redis-6.3.0.tgz" --enable-redis-igbinary
+  build_pecl "imagick" "3.8.1" "https://pecl.php.net/get/imagick-3.8.1.tgz" \
+    --with-imagick="${PREFIX}" ac_cv_func_omp_pause_resource_all=no
+  build_pecl "memcached" "3.4.0" "https://pecl.php.net/get/memcached-3.4.0.tgz" \
+    --with-libmemcached-dir="${PREFIX}" --disable-memcached-sasl --enable-memcached-igbinary
   build_pecl "xdebug" "3.5.0" "https://pecl.php.net/get/xdebug-3.5.0.tgz"
 fi
 
