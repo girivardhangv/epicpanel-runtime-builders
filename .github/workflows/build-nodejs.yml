@@ -82,7 +82,7 @@ jobs:
           docker build --platform "linux/${TARGET_ARCH}" -t "epicpanel-nodejs-builder:rocky9-${TARGET_ARCH}" -f ci/nodejs-builder/Containerfile.rocky9 ci/nodejs-builder
           host_uid="$(id -u)"
           host_gid="$(id -g)"
-          docker run --rm --platform "linux/${TARGET_ARCH}" --network=host \
+          docker run --rm --entrypoint="" --platform "linux/${TARGET_ARCH}" --network=host \
             -v "${out_dir}:/build/out" \
             -e RELEASE_CHANNEL -e SECURITY_STATUS -e EOL_DATE -e GITHUB_RUN_NUMBER \
             -e HOST_UID="${host_uid}" -e HOST_GID="${host_gid}" \

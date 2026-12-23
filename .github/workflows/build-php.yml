@@ -90,7 +90,7 @@ jobs:
           echo "PHP_OUT_DIR=${out_dir}" >> "${GITHUB_ENV}"
           host_uid="$(id -u)"
           host_gid="$(id -g)"
-          docker run --rm --init --platform "linux/${{ matrix.arch }}" --network=host \
+          docker run --rm --init --entrypoint="" --platform "linux/${{ matrix.arch }}" --network=host \
             -v "${out_dir}:/build/out" \
             -e SECURITY_STATUS \
             -e EOL_DATE \
